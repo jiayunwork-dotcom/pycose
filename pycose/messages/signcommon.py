@@ -42,11 +42,25 @@ class SignCommon(CoseMessage, metaclass=abc.ABCMeta):
 
         :returns: True for a valid signature or False for an invalid signature
         """
-        alg = self.get_attr(headers.Algorithm)
 
-        self._key_verification(alg, VerifyOp)
+        lock = getattr(self, '_lock', None)
+        if lock is not None:
+            lock.acquire()
+        try:
+            # a detached CoseSignature cannot build or verify its signature structure
+            if getattr(self, '_parent', True) is None:
+                raise CoseException("Signature is not attached to a SignMessage")
 
-        return alg.verify(key=self.key, data=self._create_sig_structure(detached_payload), signature=self.signature)
+            alg = self.get_attr(headers.Algorithm)
+
+            self._key_verification(alg, VerifyOp)
+
+            return alg.verify(key=self.key,
+                              data=self._create_sig_structure(detached_payload),
+                              signature=self.signature)
+        finally:
+            if lock is not None:
+                lock.release()
 
     def compute_signature(self, detached_payload: Optional[bytes] = None, *args, **kwargs) -> bytes:
         """
@@ -55,8 +69,19 @@ class SignCommon(CoseMessage, metaclass=abc.ABCMeta):
         :returns: the signature
         """
 
-        alg = self.get_attr(headers.Algorithm)
+        lock = getattr(self, '_lock', None)
+        if lock is not None:
+            lock.acquire()
+        try:
+            # a detached CoseSignature cannot build or compute its signature structure
+            if getattr(self, '_parent', True) is None:
+                raise CoseException("Signature is not attached to a SignMessage")
 
-        self._key_verification(alg, SignOp)
+            alg = self.get_attr(headers.Algorithm)
 
-        return alg.sign(key=self.key, data=self._create_sig_structure(detached_payload))
+            self._key_verification(alg, SignOp)
+
+            return alg.sign(key=self.key, data=self._create_sig_structure(detached_payload))
+        finally:
+            if lock is not None:
+                lock.release()
