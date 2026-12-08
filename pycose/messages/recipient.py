@@ -60,6 +60,19 @@ class CoseRecipient(CoseMessage, metaclass=abc.ABCMeta):
         return decorator
 
     @classmethod
+    def from_cose_obj(cls, cose_obj: list, allow_unknown_attributes: bool, *args, **kwargs):
+        msg = super().from_cose_obj(cose_obj, allow_unknown_attributes)
+
+        # decode the nested recipient structures (if any), preserving their original order
+        try:
+            msg.recipients = [CoseRecipient.create_recipient(r, allow_unknown_attributes, context='Rec_Recipient')
+                              for r in cose_obj.pop(0)]
+        except IndexError:
+            msg.recipients = []
+
+        return msg
+
+    @classmethod
     def create_recipient(cls, recipient: list, allow_unknown_attributes: bool, context: str):
         if recipient[0] != b'':
             p_alg = cls._parse_header(cbor2.loads(recipient[0]), allow_unknown_attributes).get(headers.Algorithm)
@@ -261,9 +274,6 @@ class KeyWrap(CoseRecipient):
         if msg.payload == b'':
             raise CoseMalformedMessage(f'Recipient class KEY_WRAP must carry the encrypted CEK in its payload')
 
-        msg.recipients = [CoseRecipient.create_recipient(r, allow_unknown_attributes, context='Rec_Recipient') for r in
-                          msg.recipients]
-
         return msg
 
     @property
@@ -298,7 +308,7 @@ class KeyWrap(CoseRecipient):
                         self.key = self.recipients[0].compute_cek(target_alg)
 
                     elif KeyWrap in r_types or KeyAgreementWithKeyWrap in r_types:
-                        key_bytes = os.urandom(self.get_attr(headers.Algorithm))
+                        key_bytes = os.urandom(self.get_attr(headers.Algorithm).get_key_length())
                         for r in self.recipients:
                             r.payload = key_bytes
                         self.key = SymmetricKey(k=key_bytes)
@@ -480,9 +490,6 @@ class KeyAgreementWithKeyWrap(CoseRecipient):
         if msg.payload == b'':
             raise CoseMalformedMessage(
                 f'Recipient class KEY_AGREEMENT_WITH_KEY_WRAP must carry the encrypted CEK in its payload')
-
-        msg.recipients = [CoseRecipient.create_recipient(r, allow_unknown_attributes, context='Rec_Recipient') for r in
-                          msg.recipients]
 
         return msg
 

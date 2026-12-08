@@ -271,6 +271,68 @@ direct key agreement method. The sender is using an ephemeral key.
     >>> decoded.decrypt(decoded.recipients[0])
     b'This is the content'
 
+COSE Encrypt with a bound recipient path
+----------------------------------------
+
+When a forwarded COSE_Encrypt archive carries (nested) key-wrap recipients, the recipient to use can be
+selected up front with :func:`~pycose.messages.encmessage.EncMessage.bind_recipient`, while the actual key
+retrieval is deferred. The returned :class:`~pycose.messages.encmessage.RecipientView` captures the
+recipient data of the selected path, the ciphertext, the IV, the raw protected header bytes and the
+external AAD at binding time, so later modifications of the message do not affect decryption through the
+view. Binding requires A128GCM as content encryption algorithm and A128KW, A192KW or A256KW on every
+selected recipient layer, and the path must end at a leaf recipient.
+
+The example creates a COSE Encrypt message with two recipients; the second recipient carries two nested
+recipients of its own. The view is bound to the path ``(1, 0)``: the first nested recipient of the second
+top-level recipient.
+
+.. doctest::
+    :pyversion: >= 3.6
+
+    >>> from pycose.messages import EncMessage
+    >>> from pycose.messages.recipient import KeyWrap
+    >>> from pycose.keys.symmetric import SymmetricKey
+    >>> from pycose.headers import Algorithm, KID, IV
+    >>> from pycose.algorithms import A128GCM, A128KW, A192KW, A256KW
+    >>> from pycose.keys.keyparam import KpAlg, KpKeyOps
+    >>> from pycose.keys.keyops import WrapOp, UnwrapOp
+
+    >>> # key encryption keys of the leaf recipients (known by the receivers)
+    >>> kek_alpha = SymmetricKey.generate_key(16, {KpAlg: A128KW, KpKeyOps: [WrapOp, UnwrapOp]})
+    >>> kek_gamma = SymmetricKey.generate_key(32, {KpAlg: A256KW, KpKeyOps: [WrapOp, UnwrapOp]})
+    >>> kek_delta = SymmetricKey.generate_key(16, {KpAlg: A128KW, KpKeyOps: [WrapOp, UnwrapOp]})
+
+    >>> recipients = [
+    ...     KeyWrap(uhdr={Algorithm: A128KW, KID: b'alpha'}, key=kek_alpha),
+    ...     KeyWrap(uhdr={Algorithm: A192KW, KID: b'beta'}, recipients=[
+    ...         KeyWrap(uhdr={Algorithm: A256KW, KID: b'gamma'}, key=kek_gamma),
+    ...         KeyWrap(uhdr={Algorithm: A128KW}, key=kek_delta)])]
+
+    >>> msg = EncMessage(
+    ...     phdr = {Algorithm: A128GCM},
+    ...     uhdr = {IV: b'000102030405060708090a0b0c'},
+    ...     payload = 'This is the content'.encode('utf-8'),
+    ...     recipients = recipients)
+
+    >>> encoded = msg.encode()
+
+    >>> # decode and bind the recipient path (1, 0): recipients[1].recipients[0]
+    >>> decoded = EncMessage.decode(encoded)
+    >>> view = decoded.bind_recipient((1, 0))
+    >>> view.kids
+    (b'beta', b'gamma')
+
+    >>> # the message may be modified after binding; the view keeps the bound data
+    >>> decoded.external_aad = b'tampered'
+    >>> view.decrypt(lambda kids: kek_gamma)
+    b'This is the content'
+
+The key resolution callback receives ``view.kids`` and must return the leaf recipient's key encryption key
+as a :class:`~pycose.keys.symmetric.SymmetricKey`. Every call to
+:func:`~pycose.messages.encmessage.RecipientView.decrypt` resolves the key again through the callback; no
+keys are retained between calls. A failing callback, an invalid key, or a failed unwrap or authentication
+step raises a :class:`~pycose.exceptions.CoseException`.
+
 Arbitrary Messages
 ------------------
 
